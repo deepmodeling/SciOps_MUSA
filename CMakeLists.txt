@@ -1,0 +1,70 @@
+cmake_minimum_required(VERSION 3.18)
+set(SCIOPS_VERSION "0.0.1" CACHE STRING "sciops-musa library version")
+project(sciops_musa VERSION ${SCIOPS_VERSION} LANGUAGES CXX)
+set(SCIOPS_VERSION_STRING "${SCIOPS_VER_MAJOR}.${SCIOPS_VER_MINOR}.${SCIOPS_VER_PATCH}")
+option(SCIOPS_BUILD_TESTS "Build unit tests" ON)
+option(SCIOPS_BUILD_SAMPLES "Build samples" ON)
+option(SCIOPS_ENABLE_MATE "Expose the MATE submodule include path" ON)
+option(SCIOPS_ENABLE_MUSA "Build the native MATE/MUSA device operators" OFF)
+set(SCIOPS_MUTLASS_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/mate/3rdparty/mutlass" CACHE PATH "MATE mutlass source tree")
+set(SCIOPS_TVM_FFI_ROOT "" CACHE PATH "tvm_ffi package directory with include/ and lib/")
+add_library(sciops SHARED src/operators.cpp)
+set_target_properties(sciops PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION ${PROJECT_VERSION_MAJOR})
+target_include_directories(sciops PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_features(sciops PUBLIC cxx_std_17)
+target_compile_definitions(sciops PUBLIC SCIOPS_VERSION_STRING="${PROJECT_VERSION}")
+target_compile_options(sciops PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>)
+if(SCIOPS_ENABLE_MATE AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/mate/include")
+  target_include_directories(sciops SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/mate/include)
+  target_compile_definitions(sciops PUBLIC SCIOPS_HAS_MATE=1)
+endif()
+if(SCIOPS_ENABLE_MUSA)
+  find_program(SCIOPS_MCC mcc HINTS /usr/local/musa/bin REQUIRED)
+  find_library(SCIOPS_MUDNN mudnn HINTS /usr/local/musa/lib REQUIRED)
+  find_library(SCIOPS_MUSART musart HINTS /usr/local/musa/lib REQUIRED)
+  if(NOT EXISTS "${SCIOPS_MUTLASS_ROOT}/include/mutlass/fast_math.h")
+    message(FATAL_ERROR "MATE mutlass source is missing; initialize its submodule or set SCIOPS_MUTLASS_ROOT")
+  endif()
+  if(NOT EXISTS "${SCIOPS_TVM_FFI_ROOT}/include/tvm/ffi/container/tensor.h")
+    message(FATAL_ERROR "Set SCIOPS_TVM_FFI_ROOT to the tvm_ffi package directory")
+  endif()
+  find_library(SCIOPS_TVM_FFI tvm_ffi PATHS "${SCIOPS_TVM_FFI_ROOT}/lib" NO_DEFAULT_PATH REQUIRED)
+  set(SCIOPS_MUSA_OBJECT "${CMAKE_CURRENT_BINARY_DIR}/musa_operators.o")
+  add_custom_command(OUTPUT "${SCIOPS_MUSA_OBJECT}"
+    COMMAND "${SCIOPS_MCC}" -std=c++17 -O2 -fPIC --offload-arch=mp_31
+      "-I${CMAKE_CURRENT_SOURCE_DIR}/include"
+      "-I${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/mate/csrc"
+      "-I${SCIOPS_MUTLASS_ROOT}/include"
+      "-I${SCIOPS_TVM_FFI_ROOT}/include"
+      -c "${CMAKE_CURRENT_SOURCE_DIR}/src/musa_operators.mu" -o "${SCIOPS_MUSA_OBJECT}"
+    DEPENDS src/musa_operators.mu
+    VERBATIM)
+  set_source_files_properties("${SCIOPS_MUSA_OBJECT}" PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
+  target_sources(sciops PRIVATE "${SCIOPS_MUSA_OBJECT}")
+  target_compile_definitions(sciops PRIVATE SCIOPS_ENABLE_MUSA=1)
+  target_link_libraries(sciops PRIVATE "${SCIOPS_MUDNN}" "${SCIOPS_MUSART}" "${SCIOPS_TVM_FFI}")
+endif()
+if(SCIOPS_BUILD_TESTS)
+  enable_testing()
+  add_executable(sciops_ut tests/operators_test.cpp)
+  target_link_libraries(sciops_ut PRIVATE sciops)
+  add_test(NAME sciops_ut COMMAND sciops_ut)
+  if(SCIOPS_ENABLE_MUSA)
+    add_executable(sciops_musa_ut tests/musa_c_api_test.cpp)
+    target_include_directories(sciops_musa_ut PRIVATE /usr/local/musa/include)
+    target_link_libraries(sciops_musa_ut PRIVATE sciops "${SCIOPS_MUSART}")
+    add_test(NAME sciops_musa_ut COMMAND sciops_musa_ut)
+  endif()
+endif()
+if(SCIOPS_BUILD_SAMPLES)
+  add_executable(sciops_gemm_sample samples/gemm.cpp)
+  target_link_libraries(sciops_gemm_sample PRIVATE sciops)
+endif()
+
+include(GNUInstallDirs)
+install(TARGETS sciops
+  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
