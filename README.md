@@ -27,7 +27,7 @@ In addition to the CPU requirements:
 Clone the repository and initialize the MATE submodule and its nested submodules:
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/deepmodeling/SciOps_MUSA.git
 cd SciOps_MUSA
 git submodule update --init --recursive
 git -C 3rdparty/mate submodule update --init --recursive
