@@ -164,3 +164,8 @@ tests/                CPU and MUSA tests
 samples/              C++ and Python examples
 3rdparty/mate/        MATE Git submodule
 ```
+
+## License
+
+SciOps_MUSA is licensed under the [MIT License](LICENSE).
+Third-party dependencies retain their respective licenses and copyright notices.
